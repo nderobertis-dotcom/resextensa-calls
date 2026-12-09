@@ -5,14 +5,46 @@ on:
     - cron: '0 8 */5 * *'
   workflow_dispatch:
 
+permissions:
+  contents: write
+  actions: write
+
 jobs:
   ping:
     runs-on: ubuntu-latest
     steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
       - name: Ping Supabase
         run: |
-          curl -s \
+          code=$(curl -s -o /dev/null -w "%{http_code}" \
             -H "apikey: ${{ secrets.SUPABASE_ANON_KEY }}" \
             -H "Authorization: Bearer ${{ secrets.SUPABASE_ANON_KEY }}" \
-            "https://sihvyjaniwsjhsalrglu.supabase.co/rest/v1/categorie?select=id&limit=1" \
-            -o /dev/null -w "%{http_code}"
+            "https://sihvyjaniwsjhsalrglu.supabase.co/rest/v1/categorie?select=id&limit=1")
+          echo "Supabase HTTP $code"
+          if [ "$code" != "200" ]; then
+            echo "Ping fallito"; exit 1
+          fi
+
+      - name: Mantieni attivo il repository (commit se ultimo commit > 45 giorni)
+        run: |
+          last=$(git log -1 --format=%ct)
+          now=$(date +%s)
+          age=$(( (now - last) / 86400 ))
+          echo "Ultimo commit: $age giorni fa"
+          if [ "$age" -ge 45 ]; then
+            mkdir -p .github
+            date -u +"%Y-%m-%dT%H:%M:%SZ" > .github/keepalive.txt
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add .github/keepalive.txt
+            git commit -m "chore: keepalive (evita disattivazione workflow)"
+            git push
+          fi
+
+      - name: Riarma il workflow (reset contatore 60 giorni)
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh api -X PUT "repos/${{ github.repository }}/actions/workflows/keepalive.yml/enable" || true
