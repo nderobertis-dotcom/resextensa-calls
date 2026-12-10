@@ -608,6 +608,7 @@ body.light-theme header.topbar .role-tag { border-color: var(--border); color: v
     <button class="tab-btn active" id="tab-candidature" type="button">Candidature</button>
     <button class="tab-btn" id="tab-bandi" type="button">Laboratori</button>
     <button class="tab-btn" id="tab-todo" type="button">TO DO</button>
+    <button class="tab-btn" id="tab-team" type="button" style="display:none;">Team</button>
   </nav>
 
   <main>
@@ -673,6 +674,21 @@ body.light-theme header.topbar .role-tag { border-color: var(--border); color: v
         </div>
       </div>
     </div>
+    <div id="team-view" style="display:none;">
+      <div class="toolbar" style="flex-wrap:wrap;gap:10px;align-items:center;">
+        <div style="font-size:13px;color:var(--text-faint);max-width:520px;">Chi pu&ograve; accedere a questa dashboard. Solo il superadmin vede e gestisce questa sezione.</div>
+        <button class="btn btn-primary" id="nuovo-team-btn" type="button" style="width:auto;margin-left:auto;">+ Aggiungi membro</button>
+      </div>
+      <div class="panel">
+        <table>
+          <thead>
+            <tr><th>Nome</th><th>Email</th><th>Ruolo</th><th>Categoria</th><th>Ultimo accesso</th><th></th></tr>
+          </thead>
+          <tbody id="team-tbody"></tbody>
+        </table>
+      </div>
+    </div>
+
     <div id="todo-view" style="display:none;">
       <div class="toolbar" style="flex-wrap:wrap;gap:10px;align-items:center;">
         <div class="chip-row" id="todo-stato-chips"></div>
@@ -892,7 +908,7 @@ async function initApp(){
   document.getElementById("who-name").textContent = state.user.nome;
   document.getElementById("who-role").textContent =
     state.user.ruolo === "admin"
-      ? "Amministratore"
+      ? (state.user.superadmin ? "Superadmin" : "Amministratore")
       : `Responsabile — ${state.user.categorie ? state.user.categorie.nome : ""}`;
 
   await caricaCategorie();
@@ -918,6 +934,132 @@ async function initApp(){
   document.getElementById("tab-todo").addEventListener("click", () => mostraTab("todo"));
   document.getElementById("nuovo-bando-btn").addEventListener("click", () => apriFormBando(null));
   document.getElementById("nuovo-todo-btn").addEventListener("click", () => apriFormTodo(null));
+
+  // Sezione Team: solo per il superadmin (il controllo vero e' nel database e nella funzione di invito)
+  if(state.user.superadmin){
+    const tt = document.getElementById("tab-team");
+    tt.style.display = "";
+    tt.addEventListener("click", () => mostraTab("team"));
+    document.getElementById("nuovo-team-btn").addEventListener("click", apriFormTeam);
+  }
+}
+
+// ------------------------------------------------------------
+// TEAM (solo superadmin)
+// ------------------------------------------------------------
+async function caricaTeam(){
+  const tb = document.getElementById("team-tbody");
+  tb.innerHTML = '<tr><td colspan="6" class="sub">Caricamento…</td></tr>';
+  const { data, error } = await sb.rpc("staff_elenco");
+  if(error){
+    console.error(error);
+    tb.innerHTML = '<tr><td colspan="6" class="sub">Impossibile caricare l\'elenco.</td></tr>';
+    return;
+  }
+  tb.innerHTML = "";
+  (data || []).forEach(m => {
+    const etichetta = m.superadmin ? "Superadmin" : (m.ruolo === "admin" ? "Amministratore" : "Responsabile");
+    const colore = m.superadmin ? "var(--accent)" : "var(--text-faint)";
+    const puoRevocare = !m.superadmin && m.id !== state.user.id;
+    const tr = document.createElement("tr");
+    tr.innerHTML = `
+      <td><div class="name-cell">${esc(m.nome)}</div></td>
+      <td class="sub">${esc(m.email || "—")}</td>
+      <td><span class="badge" style="background:${colore};">${etichetta}</span></td>
+      <td class="sub">${esc(m.categoria_nome || (m.ruolo === "admin" ? "Tutte" : "—"))}</td>
+      <td class="mono sub">${m.ultimo_accesso ? fmtData(m.ultimo_accesso) : "Mai"}</td>
+      <td style="white-space:nowrap;">${puoRevocare ? '<button class="btn btn-ghost btn-revoca" style="padding:5px 10px;font-size:12px;">Revoca accesso</button>' : ""}</td>
+    `;
+    const b = tr.querySelector(".btn-revoca");
+    if(b) b.onclick = () => revocaTeam(m);
+    tb.appendChild(tr);
+  });
+}
+
+function apriFormTeam(){
+  const overlay = document.getElementById("bando-overlay");
+  const content = document.getElementById("bando-drawer-content");
+  overlay.style.display = "flex";
+  const opzCat = state.categorie.map(c => `<option value="${esc(c.id)}">${esc(c.nome)}</option>`).join("");
+  content.innerHTML = `
+    <div class="drawer-head">
+      <h2>Aggiungi membro del team</h2>
+      <button class="close-btn" id="close-team-drawer">&times;</button>
+    </div>
+    <div class="section">
+      <div class="field"><label for="t-nome">Nome e cognome <span class="req">*</span></label>
+        <input type="text" id="t-nome" maxlength="120"></div>
+      <div class="field"><label for="t-email">Email <span class="req">*</span></label>
+        <input type="email" id="t-email" maxlength="200" autocomplete="off"></div>
+      <div class="field"><label for="t-ruolo">Ruolo</label>
+        <select id="t-ruolo">
+          <option value="admin">Amministratore (vede e gestisce tutte le categorie)</option>
+          <option value="responsabile_categoria">Responsabile di una categoria</option>
+        </select></div>
+      <div class="field" id="t-cat-wrap" style="display:none;"><label for="t-cat">Categoria</label>
+        <select id="t-cat">${opzCat}</select></div>
+      <p style="font-size:13px;color:var(--text-faint);">La persona riceve un&rsquo;email con un link per scegliere la propria password. Non devi comunicarle nessuna password.</p>
+      <div style="display:flex;gap:10px;align-items:center;margin-top:14px;">
+        <button class="btn btn-primary" id="salva-team-btn" type="button" style="width:auto;">Invia invito</button>
+        <span id="team-save-status" style="font-size:13px;color:var(--text-faint);"></span>
+      </div>
+    </div>
+  `;
+  document.getElementById("close-team-drawer").onclick = chiudiBandoDrawer;
+  document.getElementById("t-ruolo").onchange = e => {
+    document.getElementById("t-cat-wrap").style.display = e.target.value === "responsabile_categoria" ? "" : "none";
+  };
+  document.getElementById("salva-team-btn").onclick = salvaTeam;
+}
+
+const TEAM_ERRORI = {
+  email_gia_registrata: "Questa email è già registrata (anche come candidato). Usa un altro indirizzo.",
+  email_non_valida: "Email non valida.",
+  nome_mancante: "Inserisci nome e cognome.",
+  categoria_mancante: "Scegli la categoria.",
+  non_autorizzato: "Non hai i permessi per questa operazione.",
+  creazione_fallita: "Creazione non riuscita. Riprova.",
+  salvataggio_fallito: "Salvataggio non riuscito. Riprova."
+};
+
+async function salvaTeam(){
+  const st = document.getElementById("team-save-status");
+  const btn = document.getElementById("salva-team-btn");
+  const body = {
+    nome: document.getElementById("t-nome").value.trim(),
+    email: document.getElementById("t-email").value.trim(),
+    ruolo: document.getElementById("t-ruolo").value,
+    categoria_id: document.getElementById("t-ruolo").value === "responsabile_categoria" ? document.getElementById("t-cat").value : null
+  };
+  if(body.nome.length < 2){ st.textContent = TEAM_ERRORI.nome_mancante; return; }
+  btn.disabled = true; st.textContent = "Invio in corso…";
+  const { data, error } = await sb.functions.invoke("staff-aggiungi", { body });
+  btn.disabled = false;
+  if(error){
+    let codice = "";
+    try { const j = await error.context.json(); codice = j.errore || ""; } catch(_){}
+    st.textContent = TEAM_ERRORI[codice] || "Operazione non riuscita.";
+    return;
+  }
+  chiudiBandoDrawer();
+  await caricaTeam();
+  showToast(data && data.email_inviata === false
+    ? "Account creato, ma l'email non è partita: la persona usi «Password dimenticata»."
+    : "Invito inviato.");
+}
+
+async function revocaTeam(m){
+  if(!confirm("Revocare l'accesso a " + m.nome + " (" + (m.email || "") + ")?\nNon potrà più entrare in questa dashboard.")) return;
+  const { error } = await sb.rpc("staff_revoca", { p_id: m.id });
+  if(error){
+    const msg = String(error.message || "");
+    showToast(msg.includes("staff_in_uso")
+      ? "Ha attività collegate: non può essere revocato."
+      : "Revoca non riuscita.");
+    return;
+  }
+  showToast("Accesso revocato.");
+  caricaTeam();
 }
 
 function mostraTab(nome){
@@ -927,7 +1069,12 @@ function mostraTab(nome){
   document.getElementById("tab-candidature").classList.toggle("active", nome === "candidature");
   document.getElementById("tab-bandi").classList.toggle("active", nome === "bandi");
   document.getElementById("tab-todo").classList.toggle("active", nome === "todo");
+  const tv = document.getElementById("team-view");
+  if(tv) tv.style.display = nome === "team" ? "block" : "none";
+  const tt = document.getElementById("tab-team");
+  if(tt) tt.classList.toggle("active", nome === "team");
   if(nome === "todo") caricaTodo();
+  if(nome === "team") caricaTeam();
 }
 
 async function caricaCategorie(){
