@@ -971,6 +971,10 @@ function aggiornaChip(active){
   active.classList.add("active");
 }
 
+// Escape dei dati inseriti dai candidati prima di metterli in innerHTML (previene XSS)
+const esc = v => String(v == null ? "" : v).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const urlSicuro = u => /^https?:\/\/\S+$/i.test(String(u || "")) ? u : "#";
+
 // ------------------------------------------------------------
 // CANDIDATURE
 // ------------------------------------------------------------
@@ -1037,13 +1041,13 @@ function renderTabella(){
     tr.onclick = () => apriDettaglio(c);
     tr.innerHTML = `
       <td>
-        <div class="name-cell">${c.candidati.cognome} ${c.candidati.nome}</div>
-        <div class="sub">${c.candidati.email}</div>
+        <div class="name-cell">${esc(c.candidati.cognome)} ${esc(c.candidati.nome)}</div>
+        <div class="sub">${esc(c.candidati.email)}</div>
       </td>
       <td><span class="tag" style="background:${categoriaColorVar(c.categorie.nome)}">${c.categorie.nome}</span></td>
       <td>
-        <div>${c.ruolo_specifico || "—"}</div>
-        <div class="sub">${isBando ? `<span style="color:var(--accent);font-size:10px;font-family:'IBM Plex Mono',monospace;">● ${bandoNome}</span>` : '<span style="color:var(--text-faint);font-size:10px;">spontanea</span>'}</div>
+        <div>${esc(c.ruolo_specifico) || "—"}</div>
+        <div class="sub">${isBando ? `<span style="color:var(--accent);font-size:10px;font-family:'IBM Plex Mono',monospace;">● ${esc(bandoNome)}</span>` : '<span style="color:var(--text-faint);font-size:10px;">spontanea</span>'}</div>
       </td>
       <td><span class="badge" style="background:var(--stato-${c.stato})">${statoLabel(c.stato)}</span></td>
       <td class="mono sub">${fmtData(c.data_candidatura)}</td>
@@ -1077,7 +1081,7 @@ async function apriDettaglio(c){
   content.innerHTML = `
     <div class="drawer-head">
       <div>
-        <h2>${candidato.nome} ${candidato.cognome}</h2>
+        <h2>${esc(candidato.nome)} ${esc(candidato.cognome)}</h2>
         <span class="tag" style="background:${categoriaColorVar(c.categorie.nome)}">${c.categorie.nome}</span>
         ${candidato.minorenne ? '<div class="minorenne-flag">Minorenne</div>' : ""}
       </div>
@@ -1086,19 +1090,19 @@ async function apriDettaglio(c){
 
     <div class="section">
       <h3>Contatti</h3>
-      <div class="kv"><span>Email</span><span>${candidato.email}</span></div>
-      <div class="kv"><span>Telefono</span><span>${candidato.telefono || "—"}</span></div>
+      <div class="kv"><span>Email</span><span>${esc(candidato.email)}</span></div>
+      <div class="kv"><span>Telefono</span><span>${esc(candidato.telefono) || "—"}</span></div>
       <div class="kv"><span>Età</span><span>${eta_anni !== null ? eta_anni + " anni" : "—"}</span></div>
       ${candidato.minorenne ? `
-        <div class="kv"><span>Tutore</span><span>${candidato.nome_tutore || "—"}</span></div>
-        <div class="kv"><span>Contatto tutore</span><span>${candidato.contatto_tutore || "—"}</span></div>
+        <div class="kv"><span>Tutore</span><span>${esc(candidato.nome_tutore) || "—"}</span></div>
+        <div class="kv"><span>Contatto tutore</span><span>${esc(candidato.contatto_tutore) || "—"}</span></div>
       ` : ""}
     </div>
 
     <div class="section">
       <h3>Candidatura</h3>
-      <div class="kv"><span>Ruolo specifico</span><span>${c.ruolo_specifico || "—"}</span></div>
-      <div class="kv"><span>Progetto</span><span>${c.progetto_riferimento || "—"}</span></div>
+      <div class="kv"><span>Ruolo specifico</span><span>${esc(c.ruolo_specifico) || "—"}</span></div>
+      <div class="kv"><span>Progetto</span><span>${esc(c.progetto_riferimento) || "—"}</span></div>
       <div class="kv"><span>Data candidatura</span><span class="mono">${fmtData(c.data_candidatura)}</span></div>
       <div class="kv"><span>Data convocazione</span><span class="mono">${fmtData(c.data_convocazione)}</span></div>
       <div class="kv"><span>Data esito</span><span class="mono">${fmtData(c.data_esito)}</span></div>
@@ -1107,6 +1111,12 @@ async function apriDettaglio(c){
     <div class="section">
       <h3>Materiali allegati</h3>
       <div id="materiali-list">Caricamento…</div>
+    </div>
+
+    <div class="section">
+      <h3>Area riservata del candidato <span class="sub" style="text-transform:none;">(sola lettura)</span></h3>
+      <div class="kv"><span>Account</span><span>${candidato.user_id ? "attivo" : "non ancora registrato"}</span></div>
+      <div id="archivio-list" class="sub">Caricamento…</div>
     </div>
 
     <div class="section">
@@ -1119,7 +1129,7 @@ async function apriDettaglio(c){
       </div>
       <div class="field">
         <label for="note-textarea">Note interne</label>
-        <textarea id="note-textarea" rows="4">${c.note_interne || ""}</textarea>
+        <textarea id="note-textarea" rows="4">${esc(c.note_interne)}</textarea>
       </div>
       <div class="save-bar">
         <button class="btn btn-primary" id="save-btn" style="width:auto;">Salva modifiche</button>
@@ -1132,6 +1142,7 @@ async function apriDettaglio(c){
   document.getElementById("save-btn").onclick = () => salvaCandidatura(c.id);
 
   caricaMateriali(c.id);
+  caricaArchivioCandidato(c.candidato_id);
 }
 
 
@@ -1186,7 +1197,7 @@ async function caricaMateriali(candidaturaId){
     secLink.innerHTML = '<div style="font-size:10px;color:var(--text-faint);letter-spacing:0.08em;text-transform:uppercase;margin-bottom:6px;">Link Video</div>';
     linkKeys.forEach(k => {
       const url = extra[k];
-      const slotName = k.replace("link_", "").replace(/_/g," ");
+      const slotName = esc(k.replace("link_", "").replace(/_/g," "));
       const pwdKey = "pwd_" + k.replace("link_","");
       const pwd = extra[pwdKey];
       const row = document.createElement("div");
@@ -1194,9 +1205,9 @@ async function caricaMateriali(candidaturaId){
       row.innerHTML = `
         <span style="font-size:12px;">
           <span class="sub" style="text-transform:capitalize;">${slotName}</span>
-          ${pwd ? `<span class="sub" style="margin-left:8px;">🔒 pwd: <code style="font-size:11px;">${pwd}</code></span>` : ""}
+          ${pwd ? `<span class="sub" style="margin-left:8px;">🔒 pwd: <code style="font-size:11px;">${esc(pwd)}</code></span>` : ""}
         </span>
-        <a href="${url}" target="_blank" class="btn btn-ghost" style="padding:4px 10px;font-size:12px;">Apri ↗</a>
+        <a href="${esc(urlSicuro(url))}" target="_blank" rel="noopener noreferrer" class="btn btn-ghost" style="padding:4px 10px;font-size:12px;">Apri ↗</a>
       `;
       secLink.appendChild(row);
     });
@@ -1215,8 +1226,8 @@ async function caricaMateriali(candidaturaId){
       const row = document.createElement("div");
       row.className = "materiale-row";
       row.innerHTML = `
-        <span>${m.nome_file_originale || m.tipo} <span class="sub">(${m.tipo})</span></span>
-        <button class="btn btn-ghost" data-path="${m.storage_path}" style="padding:4px 10px;font-size:12px;">Scarica</button>
+        <span>${esc(m.nome_file_originale || m.tipo)} <span class="sub">(${esc(m.tipo)})</span></span>
+        <button class="btn btn-ghost" data-path="${esc(m.storage_path)}" style="padding:4px 10px;font-size:12px;">Scarica</button>
       `;
       row.querySelector("button").onclick = async (e) => {
         const path = e.target.getAttribute("data-path");
@@ -1229,6 +1240,29 @@ async function caricaMateriali(candidaturaId){
       box.appendChild(row);
     });
   }
+}
+
+async function caricaArchivioCandidato(candidatoId){
+  const box = document.getElementById("archivio-list");
+  if(!box) return;
+  const { data, error } = await sb.from("materiali_candidato").select("*").eq("candidato_id", candidatoId).order("created_at", { ascending:false });
+  if(error){ box.textContent = "Non disponibile per il tuo ruolo."; return; }
+  if(!data || !data.length){ box.textContent = "Nessun materiale nell'archivio personale."; return; }
+  box.innerHTML = "";
+  data.forEach(m => {
+    const row = document.createElement("div");
+    row.className = "materiale-row";
+    const nome = m.storage_path ? (m.nome_file_originale || m.tipo) : m.url;
+    row.innerHTML = `<span>${esc(m.etichetta || m.tipo)} <span class="sub">(${esc(m.tipo)}) · ${esc(nome)}${m.password_link ? " · 🔒 pwd: " + esc(m.password_link) : ""}</span></span>
+      <button class="btn btn-ghost" style="padding:4px 10px;font-size:12px;">${m.storage_path ? "Scarica" : "Apri ↗"}</button>`;
+    row.querySelector("button").onclick = async () => {
+      if(m.url){ window.open(urlSicuro(m.url), "_blank", "noopener,noreferrer"); return; }
+      const { data: signed, error: sErr } = await sb.storage.from("candidature-materiali").createSignedUrl(m.storage_path, 60);
+      if(sErr){ showToast("Impossibile generare il link al file."); return; }
+      window.open(signed.signedUrl, "_blank");
+    };
+    box.appendChild(row);
+  });
 }
 
 async function salvaCandidatura(id){

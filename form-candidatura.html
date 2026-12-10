@@ -636,6 +636,9 @@ function getFIGURE(){
 let categoriaSelezionata = null;
 let bandoCorrente = null;
 let fileSlots = {}; // { slotId: File | null }
+let ME = null;        // profilo del candidato loggato (tabella candidati)
+let LIBRERIA = [];    // materiali salvati nell'area riservata
+const escF = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 
 // Chiamata da applyLang() quando si cambia lingua
 function onLangChange(){
@@ -653,8 +656,32 @@ let _categorieCached = []; // dichiarata PRIMA dell'IIFE
 // ============================================================
 // INIT
 // ============================================================
+async function caricaLibreria(){
+  const { data } = await sb.from("materiali_candidato").select("*").eq("candidato_id", ME.id).order("created_at", { ascending:false });
+  LIBRERIA = data || [];
+}
+
+// Accesso riservato: serve un account candidato con profilo completo
+async function verificaAccesso(){
+  const { data: { session } } = await sb.auth.getSession();
+  const back = "form-candidatura.html" + location.search;
+  const vaiArea = () => location.replace("area-candidato.html?next=" + encodeURIComponent(back));
+  if(!session){ vaiArea(); return false; }
+  const { data: p } = await sb.from("candidati").select("*").eq("user_id", session.user.id).maybeSingle();
+  if(!p){
+    document.getElementById("cat-section").style.display = "none";
+    document.getElementById("hero-sub").innerHTML = 'Per candidarti serve un account candidato. <a href="area-candidato.html">Vai all\'area riservata</a>';
+    return false;
+  }
+  if(!(p.consenso_privacy && p.nome && p.nome !== "-" && p.cognome && p.cognome !== "-" && p.data_nascita)){ vaiArea(); return false; }
+  ME = p;
+  await caricaLibreria();
+  return true;
+}
+
 (async () => {
   applyLang();
+  if(!(await verificaAccesso())) return;
   await caricaCategorie();
 
   const params = new URLSearchParams(window.location.search);
@@ -763,7 +790,7 @@ function renderFormSpontaneo(cat){
   if(!fig){ renderFormGenerico(cat); return; }
   fileSlots = {};
   const form = document.getElementById("candidatura-form");
-  form.innerHTML = renderPanelAnagraficaCompleta() + renderPanelFigura(cat.nome, fig) + renderPanelPresaVisione() + renderPanelPrivacy();
+  form.innerHTML = renderPanelCandidato() + renderPanelFigura(cat.nome, fig) + renderPanelPresaVisione() + renderPanelPrivacy();
   bindForm();
 }
 
@@ -802,8 +829,7 @@ function renderFormBando(cat, bando){
     fileSlots = {};
     categoriaSelezionata = cat;
     const form = document.getElementById("candidatura-form");
-    form.innerHTML = renderPanelAnagraficaBase() + renderPanelMaterialiGenerici() + renderPanelPrivacy();
-    bindForm();
+    form.innerHTML = '<div class="panel"><p>Questo progetto non è ancora disponibile per la candidatura online. Scrivi a info@resextensa.it.</p></div>';
     document.getElementById("form-section").style.display = "block";
   }
 }
@@ -811,6 +837,14 @@ function renderFormBando(cat, bando){
 // ============================================================
 // PANEL: ANAGRAFICA COMPLETA (candidature spontanee)
 // ============================================================
+function renderPanelCandidato(){
+  return `<div class="panel">
+    <div class="panel-title">${t('pan.personal')}</div>
+    <div style="font-size:14px;"><strong>${escF(ME.nome)} ${escF(ME.cognome)}</strong><br><span style="color:var(--text-soft);">${escF(ME.email)}</span></div>
+    <div class="hint" style="margin-top:8px;">I dati anagrafici sono quelli del tuo profilo. <a href="area-candidato.html" target="_blank" rel="noopener">Modifica il profilo ↗</a></div>
+  </div>`;
+}
+
 function renderPanelAnagraficaCompleta(){
   return `
   <div class="panel">
@@ -990,11 +1024,22 @@ function renderFileSlot(m){
       </div>
     </div>
     <div style="padding:0 14px 4px;font-size:11px;color:var(--text-faint);">— oppure carica un file (max ${sizeLabel}) —</div>` : '';
+  const libOpts = LIBRERIA.filter(x => x.tipo === m.tipo);
+  const libField = libOpts.length ? `
+    <div style="padding:4px 14px 8px;">
+      <label style="font-size:11px;color:var(--text-faint);display:block;margin-bottom:4px;">DAL TUO ARCHIVIO</label>
+      <select id="slot-lib-${m.id}" onchange="onLibChange('${m.id}', this)" style="width:100%;font-size:13px;">
+        <option value="">— scegli un materiale già salvato —</option>
+        ${libOpts.map(x => `<option value="${escF(x.id)}">${escF(x.etichetta || '')} · ${escF(x.nome_file_originale || x.url || '')}</option>`).join('')}
+      </select>
+      <div style="margin-top:6px;font-size:11px;color:var(--text-faint);">— oppure aggiungine uno nuovo qui sotto (verrà salvato anche nel tuo archivio) —</div>
+    </div>` : '';
   return `<div class="file-slot" id="slot-wrap-${m.id}" data-tipo="${m.tipo}">
     <div class="file-slot-head">
       <span class="file-slot-label">${m.label}${m.req ? '<span class="req"> *</span>' : `<span class="opt"> ${t('f.opt')}</span>`}</span>
       <span class="file-slot-status" id="slot-status-${m.id}">${t('f.nofile')}</span>
     </div>
+    ${libField}
     ${linkField}
     <div style="padding:0 14px 12px; display:flex; gap:8px; align-items:center;">
       <button type="button" class="file-slot-btn" onclick="document.getElementById('slot-input-${m.id}').click()">${t('f.choose')}</button>
@@ -1005,10 +1050,22 @@ function renderFileSlot(m){
   </div>`;
 }
 
+function onLibChange(id, sel){
+  const s = document.getElementById("slot-status-" + id);
+  if(sel.value){
+    // l'archivio ha la precedenza: svuota file e link manuali
+    rimuoviSlot(id);
+    const l = document.getElementById("slot-link-" + id); if(l){ l.value = ""; }
+    const pw = document.getElementById("slot-pwd-wrap-" + id); if(pw) pw.style.display = "none";
+    if(s){ s.textContent = "✓ dall'archivio"; s.className = "file-slot-status ok"; }
+  } else if(s){ s.textContent = t('f.nofile'); s.className = "file-slot-status"; }
+}
+
 function onLinkChange(id, input){
   const s = document.getElementById("slot-status-" + id);
   const pwdWrap = document.getElementById("slot-pwd-wrap-" + id);
   if(input.value.trim()){
+    const ls = document.getElementById("slot-lib-" + id); if(ls) ls.value = "";
     if(s){ s.textContent = "✓ Link inserito"; s.className = "file-slot-status ok"; }
     if(pwdWrap) pwdWrap.style.display = "block";
   } else {
@@ -1327,6 +1384,7 @@ function onSlotChange(id, input){
     return;
   }
   fileSlots[id] = file;
+  const ls = document.getElementById("slot-lib-" + id); if(ls) ls.value = "";
   const s = document.getElementById("slot-status-" + id);
   if(s){ s.textContent = file.name; s.className = "file-slot-status ok"; }
   const rb = document.getElementById("slot-remove-" + id);
@@ -1380,6 +1438,40 @@ function generateUUID(){
 
 function nomeFileSicuro(nome){ return nome.replace(/[^a-zA-Z0-9._-]/g,"_"); }
 
+async function risolviSlot(fig){
+  const slots = [];
+  if(!fig) return slots;
+  for(const m of fig.materiali){
+    const libSel = document.getElementById("slot-lib-" + m.id);
+    let libId = libSel && libSel.value ? libSel.value : null;
+    if(!libId){
+      const file = fileSlots[m.id];
+      const linkEl = document.getElementById("slot-link-" + m.id);
+      const link = m.tipo === "video" && linkEl ? linkEl.value.trim() : "";
+      if(file){
+        const path = `${ME.id}/${generateUUID()}-${nomeFileSicuro(file.name)}`;
+        const { error: upErr } = await sb.storage.from(BUCKET).upload(path, file);
+        if(upErr) throw new Error("Upload failed: " + m.label);
+        const { data: row, error } = await sb.from("materiali_candidato")
+          .insert({ candidato_id: ME.id, tipo: m.tipo, etichetta: m.label, storage_path: path, nome_file_originale: file.name })
+          .select("id").single();
+        if(error) throw error;
+        libId = row.id;
+      } else if(link){
+        if(!/^https?:\/\/\S+$/i.test(link)) throw new Error("Link non valido: " + m.label);
+        const pwd = (document.getElementById("slot-pwd-" + m.id)?.value || "").trim() || null;
+        const { data: row, error } = await sb.from("materiali_candidato")
+          .insert({ candidato_id: ME.id, tipo: m.tipo, etichetta: m.label, url: link, password_link: pwd })
+          .select("id").single();
+        if(error) throw error;
+        libId = row.id;
+      }
+    }
+    if(libId) slots.push({ slot: m.id, etichetta: m.label, library_id: libId });
+  }
+  return slots;
+}
+
 async function handleSubmit(e){
   e.preventDefault();
   const errBox = document.getElementById("form-error");
@@ -1398,7 +1490,9 @@ async function handleSubmit(e){
         const hasFile = !!fileSlots[m.id];
         const linkEl = document.getElementById("slot-link-" + m.id);
         const hasLink = m.tipo === "video" && !!(linkEl && linkEl.value.trim());
-        if(!hasFile && !hasLink){
+        const libEl = document.getElementById("slot-lib-" + m.id);
+        const hasLib = !!(libEl && libEl.value);
+        if(!hasFile && !hasLink && !hasLib){
           errBox.textContent = t("err.file") + " " + m.label;
           errBox.style.display = "block";
           return;
@@ -1407,43 +1501,16 @@ async function handleSubmit(e){
     }
   }
 
-  const dataNascita = (document.getElementById("f-data-nascita")?.value) || null;
-  const minorenne = dataNascita ? calcolaEta(dataNascita) < 18 : false;
-
   const btn = document.getElementById("submit-btn");
   btn.disabled = true;
   btn.textContent = t("f.sending");
 
   try{
-    // 1. Upload file slot
-    const materialiPayload = [];
-    // Upload materiali figura (sia spontanee che bandi)
-    if(fig){
-      for(const m of fig.materiali){
-        const file = fileSlots[m.id];
-        if(!file) continue;
-        const path = `${cat.id}/${generateUUID()}-${nomeFileSicuro(file.name)}`;
-        const { error: upErr } = await sb.storage.from(BUCKET).upload(path, file);
-        if(upErr) throw new Error("Upload failed: " + m.label);
-        materialiPayload.push({ tipo: m.tipo, etichetta: m.label, storage_path: path, nome_file_originale: file.name });
-      }
-    }
+    // 1. Risolve ogni slot in un materiale dell'archivio (carica/salva quelli nuovi)
+    const slotPayload = await risolviSlot(fig);
 
     // 2. Raccolta dati_extra
     const datiExtra = {};
-    // Link e password video
-    if(fig){
-      for(const m of fig.materiali){
-        if(m.tipo === "video"){
-          const linkEl = document.getElementById("slot-link-" + m.id);
-          const pwdEl = document.getElementById("slot-pwd-" + m.id);
-          if(linkEl && linkEl.value.trim()){
-            datiExtra["link_" + m.id] = linkEl.value.trim();
-            if(pwdEl && pwdEl.value.trim()) datiExtra["pwd_" + m.id] = pwdEl.value.trim();
-          }
-        }
-      }
-    }
     // Consensi aggiuntivi per categoria
     // Timestamp presa visione informazioni di partecipazione
     if(window._presaVisioneTimestamp) datiExtra.presa_visione_timestamp = window._presaVisioneTimestamp;
@@ -1474,69 +1541,48 @@ async function handleSubmit(e){
       }
     }
 
-    // 3. RPC
-    const { error: rpcErr } = await sb.rpc("invia_candidatura", {
-      p_nome: document.getElementById("f-nome").value.trim(),
-      p_cognome: document.getElementById("f-cognome").value.trim().toUpperCase(),
-      p_email: document.getElementById("f-email").value.trim(),
-      p_telefono: document.getElementById("f-telefono")?.value.trim() || null,
-      p_data_nascita: dataNascita,
-      p_minorenne: minorenne,
-      p_nome_tutore: minorenne ? document.getElementById("f-tutore-nome")?.value.trim() : null,
-      p_contatto_tutore: minorenne ? document.getElementById("f-tutore-contatto")?.value.trim() : null,
-      p_consenso_privacy: document.getElementById("f-consenso")?.checked || false,
-      p_consenso_versione: INFORMATIVA_VERSIONE,
+    // 3. RPC (identità dal login, materiali dall'archivio)
+    const { error: rpcErr } = await sb.rpc("invia_candidatura_area", {
       p_categoria_id: cat.id,
       p_bando_id: bandoCorrente ? bandoCorrente.id : null,
-      p_ruolo_specifico: document.getElementById("f-ruolo")?.value.trim() || cat.nome,
+      p_ruolo_specifico: cat.nome,
       p_progetto_riferimento: bandoCorrente ? bandoCorrente.titolo : null,
-      p_indirizzo_domicilio: document.getElementById("f-domicilio")?.value.trim() || null,
-      p_indirizzo_residenza: document.getElementById("f-residenza")?.value.trim() || null,
-      p_codice_fiscale: document.getElementById("f-cf")?.value.trim().toUpperCase() || null,
-      p_nazionalita: document.getElementById("f-nazionalita")?.value.trim() || null,
       p_dati_extra: datiExtra,
-      p_materiali: materialiPayload
+      p_slot: slotPayload
     });
-
     if(rpcErr) throw rpcErr;
 
     // 4. Candidature aggiuntive per altri laboratori selezionati
     const altriSelezionati = [...document.querySelectorAll('.altri-lab-chk:checked')].map(c => JSON.parse(c.value));
     for(const altroB of altriSelezionati){
-      // Riusa gli stessi dati anagrafici e materiali già caricati
-      await sb.rpc("invia_candidatura", {
-        p_nome: document.getElementById("f-nome").value.trim(),
-        p_cognome: document.getElementById("f-cognome").value.trim().toUpperCase(),
-        p_email: document.getElementById("f-email").value.trim(),
-        p_telefono: document.getElementById("f-telefono")?.value.trim() || null,
-        p_data_nascita: dataNascita,
-        p_minorenne: minorenne,
-        p_nome_tutore: minorenne ? document.getElementById("f-tutore-nome")?.value.trim() : null,
-        p_contatto_tutore: minorenne ? document.getElementById("f-tutore-contatto")?.value.trim() : null,
-        p_consenso_privacy: document.getElementById("f-consenso")?.checked || false,
-        p_consenso_versione: INFORMATIVA_VERSIONE,
+      const { error: e2 } = await sb.rpc("invia_candidatura_area", {
         p_categoria_id: altroB.categoria_id,
         p_bando_id: altroB.id,
         p_ruolo_specifico: altroB.categorie_nome || cat.nome,
         p_progetto_riferimento: altroB.titolo,
-        p_indirizzo_domicilio: document.getElementById("f-domicilio")?.value.trim() || null,
-        p_indirizzo_residenza: document.getElementById("f-residenza")?.value.trim() || null,
-        p_codice_fiscale: document.getElementById("f-cf")?.value.trim().toUpperCase() || null,
-        p_nazionalita: document.getElementById("f-nazionalita")?.value.trim() || null,
         p_dati_extra: { ...datiExtra, candidatura_aggiuntiva: true },
-        p_materiali: materialiPayload
+        p_slot: slotPayload
       });
+      if(e2 && !String(e2.message || "").includes("gia_candidato")) console.error("Candidatura aggiuntiva non inviata:", altroB.titolo, e2);
     }
 
     document.getElementById("cat-section").style.display = "none";
     document.getElementById("bando-banner-wrap").innerHTML = "";
     document.getElementById("form-section").style.display = "none";
     document.getElementById("success-view").style.display = "block";
+    if(!document.getElementById("succ-area-link")){
+      document.getElementById("success-view").insertAdjacentHTML("beforeend", '<p><a id="succ-area-link" href="area-candidato.html">Vai alla tua area riservata →</a></p>');
+    }
     window.scrollTo({top:0, behavior:"smooth"});
 
   } catch(err){
     console.error(err);
-    errBox.textContent = t("err.generic");
+    const em = String((err && err.message) || "");
+    errBox.textContent =
+      em.includes("gia_candidato") ? "Hai già inviato la candidatura a questo progetto. La trovi nella tua area riservata." :
+      em.includes("bando_non_attivo") ? "Questo progetto non è più aperto alle candidature." :
+      em.includes("profilo_incompleto") || em.includes("consenso_privacy_mancante") ? "Completa prima il tuo profilo nell'area riservata." :
+      t("err.generic");
     errBox.style.display = "block";
     btn.disabled = false;
     btn.textContent = t("f.submit");
